@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>PlantPulse — Live Dashboard</title>
+
+  <!-- Fonts -->
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Fraunces:ital,wght@0,300;0,600;1,300&display=swap" rel="stylesheet"/>
+
+  <!-- Chart.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+
+  <!-- Socket.io (served by Express when socket.io npm package is installed) -->
+  <script src="/socket.io/socket.io.js"></script>
+
+  <style>
+    /* ── Reset & Base ──────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:       #0d1117;
+      --surface:  #161b22;
+      --border:   #30363d;
+      --text:     #e6edf3;
+      --muted:    #8b949e;
+      --green:    #3fb950;
+      --red:      #f85149;
+      --amber:    #d29922;
+      --blue:     #58a6ff;
+      --purple:   #a78bfa;
+    }
+
+    body {
+      font-family: 'DM Mono', monospace;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 0;
+    }
+
+    /* ── Header ────────────────────────────────────────── */
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 18px 32px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .logo {
+      font-family: 'Fraunces', serif;
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.5px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .logo span { color: var(--green); }
+
+    .status-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--muted);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 6px 14px;
+    }
+    .status-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+      transition: background 0.4s;
+    }
+    .status-dot.live  { background: var(--green); box-shadow: 0 0 6px var(--green); }
+    .status-dot.error { background: var(--red);   box-shadow: 0 0 6px var(--red); }
+
+    /* ── Main layout ───────────────────────────────────── */
+    .dashboard {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 32px 24px 60px;
+    }
+    h1 {
+      font-family: 'Fraunces', serif;
+      font-size: 28px;
+      font-weight: 300;
+      color: var(--text);
+      margin-bottom: 4px;
+    }
+    .subtitle {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 32px;
+    }
+
+    /* ── Stat Cards ────────────────────────────────────── */
+    .stat-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+      margin-bottom: 32px;
+    }
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 22px;
+      position: relative;
+      overflow: hidden;
+      transition: border-color 0.3s;
+    }
+    .stat-card:hover { border-color: var(--accent, #58a6ff); }
+    .stat-label {
+      font-size: 11px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      margin-bottom: 10px;
+    }
+    .stat-value {
+      font-size: 42px;
+      font-weight: 500;
+      color: var(--text);
+      line-height: 1;
+      font-family: 'Fraunces', serif;
+      transition: color 0.3s;
+    }
+    .stat-unit { font-size: 18px; color: var(--muted); margin-left: 4px; }
+
+    .stat-bar-wrap {
+      margin-top: 16px;
+      background: rgba(255,255,255,0.05);
+      border-radius: 4px;
+      height: 4px;
+      overflow: hidden;
+    }
+    .stat-bar {
+      height: 100%;
+      border-radius: 4px;
+      background: var(--accent, #58a6ff);
+      box-shadow: 0 0 6px var(--accent, #58a6ff);
+      transition: width 0.6s ease;
+    }
+
+    .stat-timestamp {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 10px;
+    }
+
+    /* ── Alert banner ──────────────────────────────────── */
+    .alert-bar {
+      border-radius: 8px;
+      padding: 12px 16px;
+      font-size: 12px;
+      margin-bottom: 28px;
+      border-left: 3px solid;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .alert-bar.ok     { background: rgba(63,185,80,.08); border-color: var(--green); color: var(--green); }
+    .alert-bar.warn   { background: rgba(210,153,34,.08); border-color: var(--amber); color: var(--amber); }
+    .alert-bar.danger { background: rgba(248,81,73,.08);  border-color: var(--red);   color: var(--red); }
+
+    /* ── Charts ────────────────────────────────────────── */
+    .chart-grid {
+      display: grid;
+      grid-template-columns: 2fr 1fr 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 900px) { .chart-grid { grid-template-columns: 1fr; } }
+
+    .chart-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .chart-title { font-size: 12px; color: var(--text); margin-bottom: 4px; }
+    .chart-sub   { font-size: 11px; color: var(--muted); margin-bottom: 14px; }
+    .chart-wrap  { height: 160px; }
+
+    /* ── Footer ────────────────────────────────────────── */
+    .footer {
+      margin-top: 48px;
+      font-size: 11px;
+      color: var(--muted);
+      text-align: center;
+      border-top: 1px solid var(--border);
+      padding-top: 20px;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="logo">🌿 Plant<span>Pulse</span></div>
+  <div class="status-pill">
+    <div class="status-dot" id="status-dot"></div>
+    <span id="status-text">Connecting…</span>
+  </div>
+</header>
+
+<div class="dashboard">
+  <h1>Live Sensor Dashboard</h1>
+  <p class="subtitle">Auto-refreshes every 5 s via polling · real-time push via Socket.io when available</p>
+
+  <!-- Alert banner -->
+  <div class="alert-bar ok" id="alert-bar">✔ All readings within normal range.</div>
+
+  <!-- Stat cards -->
+  <div class="stat-grid">
+    <div class="stat-card" style="--accent:#f87171">
+      <div class="stat-label">Air Temperature</div>
+      <div class="stat-value" id="val-temp">--<span class="stat-unit">°C</span></div>
+      <div class="stat-bar-wrap"><div class="stat-bar" id="bar-temp" style="width:0%"></div></div>
+    </div>
+    <div class="stat-card" style="--accent:#60a5fa">
+      <div class="stat-label">Air Humidity</div>
+      <div class="stat-value" id="val-hum">--<span class="stat-unit">%</span></div>
+      <div class="stat-bar-wrap"><div class="stat-bar" id="bar-hum" style="width:0%"></div></div>
+    </div>
+    <div class="stat-card" style="--accent:#4ade80">
+      <div class="stat-label">Soil Moisture</div>
+      <!-- ★  The span#moisture element requested in the brief ★ -->
+      <div class="stat-value"><span id="moisture">--</span><span class="stat-unit">%</span></div>
+      <div class="stat-bar-wrap"><div class="stat-bar" id="bar-soil" style="width:0%"></div></div>
+    </div>
+    <div class="stat-card" style="--accent:#a78bfa">
+      <div class="stat-label">Last Reading</div>
+      <div class="stat-value" id="val-time" style="font-size:20px;margin-top:6px">--:--</div>
+      <div class="stat-timestamp" id="val-date"></div>
+      <div class="stat-bar-wrap"><div class="stat-bar" id="bar-time" style="width:0%"></div></div>
+    </div>
+  </div>
+
+  <!-- Charts -->
+  <div class="chart-grid">
+    <div class="chart-card">
+      <div class="chart-title">Temperature over time</div>
+      <div class="chart-sub">Last 20 readings · °C</div>
+      <div class="chart-wrap"><canvas id="chart-temp"></canvas></div>
+    </div>
+    <div class="chart-card">
+      <div class="chart-title">Humidity</div>
+      <div class="chart-sub">%</div>
+      <div class="chart-wrap"><canvas id="chart-hum"></canvas></div>
+    </div>
+    <div class="chart-card">
+      <div class="chart-title">Soil Moisture</div>
+      <div class="chart-sub">%</div>
+      <div class="chart-wrap"><canvas id="chart-soil"></canvas></div>
+    </div>
+  </div>
+
+  <div class="footer">PlantPulse · Arduino → Serial → Node.js → MongoDB · &copy; 2025</div>
+</div>
+
+<script>
+/* ═══════════════════════════════════════════════════════════
+   dashboard.js — inlined for single-file delivery
+   ═══════════════════════════════════════════════════════════ */
+
+// ── Chart helpers ────────────────────────────────────────
+const CHART_OPTS = (color) => ({
+  type: 'line',
+  data: { labels: [], datasets: [{ data: [], borderColor: color, borderWidth: 2,
+    pointRadius: 2, fill: true,
+    backgroundColor: color.replace(')', ', 0.08)').replace('rgb', 'rgba'),
+    tension: 0.4 }] },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    animation: { duration: 400 },
+    plugins: { legend: { display: false } },
+    scales: {
+      x: { ticks: { color: '#8b949e', font: { size: 9 }, maxTicksLimit: 6 },
+           grid: { color: '#21262d' } },
+      y: { ticks: { color: '#8b949e', font: { size: 9 } },
+           grid: { color: '#21262d' } },
+    },
+  },
+});
+
+const chartTemp = new Chart(document.getElementById('chart-temp'), CHART_OPTS('rgb(248, 113, 113)'));
+const chartHum  = new Chart(document.getElementById('chart-hum'),  CHART_OPTS('rgb(96, 165, 250)'));
+const chartSoil = new Chart(document.getElementById('chart-soil'), CHART_OPTS('rgb(74, 222, 128)'));
+
+// ── DOM refs ─────────────────────────────────────────────
+const valTemp  = document.getElementById('val-temp');
+const valHum   = document.getElementById('val-hum');
+const moisture = document.getElementById('moisture');   // ★ id="moisture" as requested
+const valTime  = document.getElementById('val-time');
+const valDate  = document.getElementById('val-date');
+const barTemp  = document.getElementById('bar-temp');
+const barHum   = document.getElementById('bar-hum');
+const barSoil  = document.getElementById('bar-soil');
+const barTime  = document.getElementById('bar-time');
+const alertBar = document.getElementById('alert-bar');
+const dot      = document.getElementById('status-dot');
+const statusTxt= document.getElementById('status-text');
+
+// ── Render a reading into the UI ──────────────────────────
+function renderReading(r) {
+  if (!r) return;
+
+  const t  = parseFloat(r.temperature).toFixed(1);
+  const h  = parseFloat(r.humidity).toFixed(1);
+  const s  = parseFloat(r.soilMoisture).toFixed(0);
+  const ts = new Date(r.timestamp);
+
+  // Stat cards
+  valTemp.innerHTML  = `${t}<span class="stat-unit">°C</span>`;
+  valHum.innerHTML   = `${h}<span class="stat-unit">%</span>`;
+  moisture.textContent = s;                          // ★ soil moisture span update
+
+  // Time card
+  valTime.textContent = ts.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  valDate.textContent = ts.toLocaleDateString();
+
+  // Progress bars (clamp 0-100)
+  barTemp.style.width = Math.min(Math.max((r.temperature / 50) * 100, 0), 100) + '%';
+  barHum.style.width  = Math.min(r.humidity, 100) + '%';
+  barSoil.style.width = Math.min(r.soilMoisture, 100) + '%';
+  barTime.style.width = '92%';
+
+  // Alert logic
+  const issues = [];
+  if (r.temperature > 35)   issues.push('🌡️ High temperature: ' + t + '°C');
+  if (r.temperature < 5)    issues.push('🥶 Low temperature: ' + t + '°C');
+  if (r.humidity < 20)      issues.push('💨 Low humidity: ' + h + '%');
+  if (r.soilMoisture < 20)  issues.push('🏜️ Low soil moisture: ' + s + '%');
+
+  if (issues.length === 0) {
+    alertBar.className = 'alert-bar ok';
+    alertBar.textContent = '✔ All readings within normal range.';
+  } else if (issues.length <= 1) {
+    alertBar.className = 'alert-bar warn';
+    alertBar.textContent = '⚠ ' + issues.join(' · ');
+  } else {
+    alertBar.className = 'alert-bar danger';
+    alertBar.textContent = '⛔ ' + issues.join(' · ');
+  }
+}
+
+// ── Push a point onto a chart (max 20 points) ────────────
+function pushChartPoint(chart, label, value) {
+  const MAX = 20;
+  chart.data.labels.push(label);
+  chart.data.datasets[0].data.push(value);
+  if (chart.data.labels.length > MAX) {
+    chart.data.labels.shift();
+    chart.data.datasets[0].data.shift();
+  }
+  chart.update();
+}
+
+function addChartData(r) {
+  const label = new Date(r.timestamp).toLocaleTimeString([], { hour:'2-digit', minute:'2-digit', second:'2-digit' });
+  pushChartPoint(chartTemp, label, r.temperature);
+  pushChartPoint(chartHum,  label, r.humidity);
+  pushChartPoint(chartSoil, label, r.soilMoisture);
+}
+
+// ── Status helpers ────────────────────────────────────────
+let lastUpdate = null;
+
+function setStatus(state, text) {
+  dot.className = 'status-dot ' + state;
+  statusTxt.textContent = text;
+}
+
+// ── Fetch last 20 readings for initial chart population ──
+async function loadHistory() {
+  try {
+    const res  = await fetch('/api/readings?limit=20');
+    const data = await res.json();
+    data.forEach(addChartData);
+  } catch { /* silent */ }
+}
+
+// ── GET /api/latest (polling fallback) ───────────────────
+async function fetchLatest() {
+  try {
+    const res  = await fetch('/api/latest');
+    if (!res.ok) throw new Error(res.status);
+    const data = await res.json();
+    renderReading(data);
+    lastUpdate = Date.now();
+    setStatus('live', 'Polling · last update ' + new Date().toLocaleTimeString());
+  } catch {
+    setStatus('error', 'Backend unreachable');
+  }
+}
+
+// ── Socket.io (real-time push) ────────────────────────────
+// Falls back gracefully if socket.io is not available
+try {
+  const socket = io();
+
+  socket.on('connect', () => {
+    setStatus('live', 'WebSocket connected ·  live push');
+  });
+
+  socket.on('disconnect', () => {
+    setStatus('error', 'WebSocket disconnected — polling…');
+  });
+
+  socket.on('newReading', (r) => {
+    renderReading(r);
+    addChartData(r);
+    lastUpdate = Date.now();
+    setStatus('live', 'Live · last push ' + new Date().toLocaleTimeString());
+  });
+} catch {
+  console.warn('Socket.io not available — polling only.');
+}
+
+// ── Polling (every 5 s) — runs alongside Socket.io ───────
+// Even with WebSockets active, polling acts as a safety net.
+// setInterval runs every 5000 ms as requested in the brief.
+setInterval(fetchLatest, 5000);
+
+// ── Initial load ──────────────────────────────────────────
+loadHistory();
+fetchLatest();
+</script>
+</body>
+</html>
